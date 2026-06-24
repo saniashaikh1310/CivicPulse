@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { useAuthStore } from '../store/authStore';
 import { Trophy, Award, Flame, Search, Star, MapPin, Sparkles, Building } from 'lucide-react';
 import Navbar from '../components/Navbar';
+import { db } from '../firebase';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
 
 interface LeaderboardRecord {
+  uid?: string;
+  email?: string;
   rank: number;
   name: string;
   avatar: string;
@@ -19,77 +24,74 @@ interface LeaderboardRecord {
 export default function Leaderboard() {
   const { user } = useAuthStore();
   const [selectedCity, setSelectedCity] = useState('All');
+  const [dbUsers, setDbUsers] = useState<any[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(true);
 
-  // Seed highly realistic mock citizen hero ranks
-  const initialLeaderboard: LeaderboardRecord[] = [
-    {
-      rank: 1,
-      name: "Saurabh Mukherjee",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=Saurabh",
-      city: "Mumbai",
-      ward: "Ward H-West (Bandra)",
-      streak: 21,
-      reportsCount: 47,
-      points: 2450
-    },
-    {
-      rank: 2,
-      name: "Pooja Hegde",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=Pooja",
-      city: "Bengaluru",
-      ward: "Ward 174 (HSR Layout)",
-      streak: 15,
-      reportsCount: 38,
-      points: 1980
-    },
-    {
-      rank: 3,
-      name: "Dr. Vinay Patil",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=Vinay",
-      city: "Pune",
-      ward: "Ward 12 (Kothrud)",
-      streak: 14,
-      reportsCount: 29,
-      points: 1420
-    },
-    {
-      rank: 4,
-      name: "Arun Sharma",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=Arun",
-      city: "Delhi",
-      ward: "Civil Lines Ward 12",
-      streak: 9,
-      reportsCount: 19,
-      points: 980
-    },
-    {
-      rank: 5,
-      name: "Meera Sen",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=Meera",
-      city: "Delhi",
-      ward: "Connaught Ward 3",
-      streak: 8,
-      reportsCount: 15,
-      points: 850
-    },
-    {
-      rank: 6,
-      name: "Karthik Subramanian",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=Karthik",
-      city: "Chennai",
-      ward: "Mylapore Ward 11",
-      streak: 6,
-      reportsCount: 11,
-      points: 590
+  useEffect(() => {
+    setLoadingUsers(true);
+    const unsubscribe = onSnapshot(collection(db, "users"), (snapshot) => {
+      const usersList: any[] = [];
+      snapshot.forEach((doc) => {
+        usersList.push(doc.data());
+      });
+      setDbUsers(usersList);
+      setLoadingUsers(false);
+    }, (err) => {
+      console.error("Error with real-time users list:", err);
+      handleFirestoreError(err, OperationType.LIST, "users");
+      setLoadingUsers(false);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // No fake human samples - Leaderboard is fully dynamic from real signed up users!
+  const seedLeaderboard: LeaderboardRecord[] = [];
+
+  // Merge seed rows and real dbUsers
+  const mergedLeaderboard: LeaderboardRecord[] = [...seedLeaderboard];
+
+  dbUsers.forEach((dbUser) => {
+    if (!dbUser || !dbUser.name) return;
+    
+    // Check if user is already in the list by uid to prevent duplicates
+    const idx = mergedLeaderboard.findIndex(
+      (r) => r.uid === dbUser.uid || (dbUser.email && r.email?.toLowerCase() === dbUser.email?.toLowerCase())
+    );
+
+    const record: LeaderboardRecord = {
+      uid: dbUser.uid,
+      email: dbUser.email,
+      rank: 0, // reassigned below
+      name: dbUser.name,
+      avatar: dbUser.photoURL || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(dbUser.name)}`,
+      city: dbUser.city || "Bengaluru",
+      ward: dbUser.ward || "General Ward",
+      streak: dbUser.streak || 1,
+      reportsCount: dbUser.reportedCount || 0,
+      points: dbUser.karmaPoints || 100,
+      isCurrentUser: user ? (dbUser.uid === user.uid || (dbUser.email && user.email && dbUser.email.toLowerCase() === user.email.toLowerCase())) : false
+    };
+
+    if (idx !== -1) {
+      mergedLeaderboard[idx] = {
+        ...mergedLeaderboard[idx],
+        ...record,
+        isCurrentUser: user ? (dbUser.uid === user.uid || (dbUser.email && user.email && dbUser.email.toLowerCase() === user.email.toLowerCase())) : false
+      };
+    } else {
+      mergedLeaderboard.push(record);
     }
-  ];
+  });
 
-  // Append user dynamically if not already present
+  // Append current user dynamically if not already present
   if (user) {
-    const userExists = initialLeaderboard.some(r => r.name.toLowerCase() === user.name.toLowerCase());
+    const userExists = mergedLeaderboard.some(r => r.uid === user.uid || (user.email && r.email?.toLowerCase() === user.email.toLowerCase()));
     if (!userExists) {
-      initialLeaderboard.push({
-        rank: 7,
+      mergedLeaderboard.push({
+        uid: user.uid,
+        email: user.email,
+        rank: 0,
         name: user.name,
         avatar: user.photoURL || "https://api.dicebear.com/7.x/bottts/svg?seed=Guest",
         city: user.city || "Bengaluru",
@@ -103,7 +105,7 @@ export default function Leaderboard() {
   }
 
   // Sort by points desc and reassign ranks
-  const sortedLeaderboard = initialLeaderboard
+  const sortedLeaderboard = mergedLeaderboard
     .sort((a, b) => b.points - a.points)
     .map((record, index) => ({
       ...record,

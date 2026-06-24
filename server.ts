@@ -14,9 +14,9 @@ const PORT = 3000;
 let aiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI {
   if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
     if (!apiKey) {
-      console.warn("WARNING: GEMINI_API_KEY is not defined in the environment. AI capabilities will run in elegant fallback mode.");
+      console.warn("WARNING: Neither GEMINI_API_KEY nor VITE_GEMINI_API_KEY is defined in the environment. AI capabilities will run in elegant fallback mode.");
     }
     aiClient = new GoogleGenAI({
       apiKey: apiKey || "MOCK_KEY",
@@ -467,6 +467,38 @@ app.post("/api/gemini/analyze", async (req, res) => {
       success: true,
       analysis: heuristicAnalysis
     });
+  }
+});
+
+// Gemini AI Proxy endpoint for polishing and refining voice transcription
+app.post("/api/gemini/polish", async (req, res) => {
+  try {
+    const { text, language } = req.body;
+    if (!text || text.trim() === "") {
+      return res.json({ success: true, polishedText: "" });
+    }
+    const ai = getGeminiClient();
+
+    const response = await ai.models.generateContent({
+      model: "gemini-3.5-flash",
+      contents: `You are an expert civic communication assistant. Clean up this spoken citizen complaint.
+        Spoken text: "${text}"
+        Spoken Language / Context: ${language || 'English/Indian Local Language'}
+
+        Instructions:
+        1. Correct spelling mistakes, voice recognition errors (e.g., "hsr loyout" to "HSR Layout", "pote hole" to "pothole", "garbeg" to "garbage").
+        2. Remove stutters, filler words, or awkward speech repetition.
+        3. Keep names of landmarks, locations, and specific streets intact.
+        4. Expand shorthand terms into proper words.
+        5. Translate to grammatically correct, professional, actionable English if the input is written in another script or includes local words (like "kachra", "paani", "naala").
+        6. Retain all factual details.
+        7. Return ONLY the polished final description. Do not include any introductory, explaining, or concluding sentences. Just return the text itself.`,
+    });
+
+    res.json({ success: true, polishedText: (response.text || text).trim() });
+  } catch (error: any) {
+    console.error("Gemini Polish Error:", error);
+    res.json({ success: true, polishedText: req.body.text || "" });
   }
 });
 

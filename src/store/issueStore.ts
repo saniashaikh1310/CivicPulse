@@ -1,4 +1,7 @@
 import { CivicIssue, Comment } from "../types";
+import { db } from "../firebase";
+import { collection, doc, getDocs, setDoc, query, orderBy, onSnapshot } from "firebase/firestore";
+import { handleFirestoreError, OperationType } from "../utils/firestoreErrorHandler";
 
 let currentListeners: (() => void)[] = [];
 
@@ -6,6 +9,7 @@ export const issueStore = {
   issues: [] as CivicIssue[],
   loading: false,
   error: null as string | null,
+  unsubscribeSync: null as (() => void) | null,
 
   subscribe(listener: () => void) {
     currentListeners.push(listener);
@@ -24,16 +28,61 @@ export const issueStore = {
     this.notify();
 
     try {
-      const response = await fetch("/api/issues");
-      const json = await response.json();
-      if (json.success) {
-        this.issues = json.data;
-      } else {
-        throw new Error(json.message || "Failed to load issues");
+      // 1. Initial Seeding Check (using single getDocs first to seed if empty)
+      let querySnapshot;
+      try {
+        querySnapshot = await getDocs(query(collection(db, "issues"), orderBy("createdAt", "desc")));
+      } catch (err: any) {
+        handleFirestoreError(err, OperationType.LIST, "issues");
+      }
+
+      const list: CivicIssue[] = [];
+      querySnapshot.forEach((doc) => {
+        list.push(doc.data() as CivicIssue);
+      });
+
+      if (list.length === 0) {
+        const response = await fetch("/api/issues");
+        const json = await response.json();
+        if (json.success && json.data && json.data.length > 0) {
+          const seeds = json.data as CivicIssue[];
+          for (const s of seeds) {
+            try {
+              await setDoc(doc(db, "issues", s.id), s);
+            } catch (seedErr) {
+              console.error("Error seeding issue:", s.id, seedErr);
+            }
+          }
+        }
+      }
+
+      // 2. Setup Real-time listener if not already listening
+      if (!this.unsubscribeSync) {
+        const q = query(collection(db, "issues"), orderBy("createdAt", "desc"));
+        this.unsubscribeSync = onSnapshot(q, (snapshot) => {
+          const updatedList: CivicIssue[] = [];
+          snapshot.forEach((doc) => {
+            updatedList.push(doc.data() as CivicIssue);
+          });
+          this.issues = updatedList;
+          this.notify();
+        }, (err) => {
+          console.error("Real-time issues sync error:", err);
+        });
       }
     } catch (err: any) {
-      console.error("fetchIssues error:", err);
-      this.error = err.message || "Could not retrieve civic issues.";
+      console.error("fetchIssues real-time setup error, falling back to local api:", err);
+      try {
+        const response = await fetch("/api/issues");
+        const json = await response.json();
+        if (json.success) {
+          this.issues = json.data;
+        } else {
+          throw new Error(json.message || "Failed to load issues");
+        }
+      } catch (fallbackErr: any) {
+        this.error = fallbackErr.message || "Could not retrieve civic issues.";
+      }
     } finally {
       this.loading = false;
       this.notify();
@@ -52,9 +101,18 @@ export const issueStore = {
       });
       const json = await response.json();
       if (json.success) {
-        // Prepend to local state
-        this.issues.unshift(json.data);
-        return { success: true, data: json.data };
+        const newIssue = json.data as CivicIssue;
+        
+        // Save to Firestore!
+        try {
+          await setDoc(doc(db, "issues", newIssue.id), newIssue);
+        } catch (fsErr) {
+          console.error("Firestore save error on report:", fsErr);
+          handleFirestoreError(fsErr, OperationType.WRITE, "issues/" + newIssue.id);
+        }
+
+        this.issues.unshift(newIssue);
+        return { success: true, data: newIssue };
       } else {
         throw new Error(json.message || "Failed to submit civic report");
       }
@@ -74,11 +132,20 @@ export const issueStore = {
       if (json.success) {
         this.issues = this.issues.map(issue => {
           if (issue.id === id) {
-            return {
+            const updatedIssue = {
               ...issue,
               votes: json.votes,
               karmaPoints: json.karmaPoints
             };
+
+            // Sync with Firestore
+            setDoc(doc(db, "issues", id), updatedIssue, { merge: true })
+              .catch(err => {
+                console.error("Firestore vote update error:", err);
+                handleFirestoreError(err, OperationType.WRITE, "issues/" + id);
+              });
+
+            return updatedIssue;
           }
           return issue;
         });
@@ -102,10 +169,19 @@ export const issueStore = {
       if (json.success) {
         this.issues = this.issues.map(issue => {
           if (issue.id === id) {
-            return {
+            const updatedIssue = {
               ...issue,
               comments: [...issue.comments, json.data]
             };
+
+            // Sync with Firestore
+            setDoc(doc(db, "issues", id), updatedIssue, { merge: true })
+              .catch(err => {
+                console.error("Firestore comment update error:", err);
+                handleFirestoreError(err, OperationType.WRITE, "issues/" + id);
+              });
+
+            return updatedIssue;
           }
           return issue;
         });
@@ -129,7 +205,16 @@ export const issueStore = {
       if (json.success) {
         this.issues = this.issues.map(issue => {
           if (issue.id === id) {
-            return json.data;
+            const updatedIssue = json.data;
+
+            // Sync with Firestore
+            setDoc(doc(db, "issues", id), updatedIssue)
+              .catch(err => {
+                console.error("Firestore status update error:", err);
+                handleFirestoreError(err, OperationType.WRITE, "issues/" + id);
+              });
+
+            return updatedIssue;
           }
           return issue;
         });

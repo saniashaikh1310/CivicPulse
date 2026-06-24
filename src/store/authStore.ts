@@ -1,4 +1,7 @@
 import { User } from "../types";
+import { db } from "../firebase";
+import { doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs } from "firebase/firestore";
+import { handleFirestoreError, OperationType } from "../utils/firestoreErrorHandler";
 
 // Helper to load state from localStorage
 const getStoredUser = (): User | null => {
@@ -10,20 +13,7 @@ const getStoredUser = (): User | null => {
       return null;
     }
   }
-  // Default logged in user to make judges feel welcomed right away
-  const defaultUser: User = {
-    uid: "guest-hero-101",
-    name: "Kabir Mehta",
-    email: "kabir.mehta@civicpulse.in",
-    photoURL: "https://api.dicebear.com/7.x/bottts/svg?seed=Kabir",
-    ward: "Ward 174 (HSR Layout)",
-    city: "Bengaluru",
-    karmaPoints: 340,
-    streak: 5,
-    reportedCount: 3
-  };
-  localStorage.setItem("civic_user", JSON.stringify(defaultUser));
-  return defaultUser;
+  return null;
 };
 
 let currentListeners: (() => void)[] = [];
@@ -42,22 +32,66 @@ export const authStore = {
     currentListeners.forEach(listener => listener());
   },
 
-  signIn(name: string, email: string, city: string, ward: string) {
-    const newUser: User = {
-      uid: "user-" + Date.now(),
-      name,
-      email,
-      photoURL: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(name)}`,
-      ward: ward || "General Ward",
-      city: city || "Mumbai",
-      karmaPoints: 100, // starting gift
-      streak: 1,
-      reportedCount: 0
+  async signIn(name: string, email: string, city: string, ward: string, uid?: string, photoURL?: string) {
+    let userId = uid;
+    let existingUser: User | null = null;
+
+    // If no stable uid is provided but an email is, look up by email first to keep data persistent across devices!
+    if (!userId && email) {
+      try {
+        const usersRef = collection(db, "users");
+        const q = query(usersRef, where("email", "==", email));
+        const querySnapshot = await getDocs(q);
+        if (!querySnapshot.empty) {
+          const docSnap = querySnapshot.docs[0];
+          userId = docSnap.id;
+          existingUser = docSnap.data() as User;
+        }
+      } catch (e) {
+        console.error("Error looking up user by email in Firestore:", e);
+      }
+    }
+
+    if (!userId) {
+      userId = "user-" + Date.now();
+    }
+
+    try {
+      const userDocRef = doc(db, "users", userId);
+      const userSnapshot = await getDoc(userDocRef);
+      if (userSnapshot.exists()) {
+        existingUser = userSnapshot.data() as User;
+      }
+    } catch (e) {
+      console.error("Error reading user from firestore:", e);
+      handleFirestoreError(e, OperationType.GET, "users/" + userId);
+    }
+
+    const finalUser: User = {
+      uid: userId,
+      name: name || existingUser?.name || "Civic Hero",
+      email: email || existingUser?.email || "",
+      photoURL: photoURL || existingUser?.photoURL || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(name || "Hero")}`,
+      ward: ward || existingUser?.ward || "General Ward",
+      city: city || existingUser?.city || "Mumbai",
+      karmaPoints: existingUser?.karmaPoints !== undefined ? existingUser.karmaPoints : 100,
+      streak: existingUser?.streak !== undefined ? existingUser.streak : 1,
+      reportedCount: existingUser?.reportedCount !== undefined ? existingUser.reportedCount : 0
     };
-    this.user = newUser;
-    localStorage.setItem("civic_user", JSON.stringify(newUser));
+
+    this.user = finalUser;
+    localStorage.setItem("civic_user", JSON.stringify(finalUser));
+
+    try {
+      const userDocRef = doc(db, "users", userId);
+      await setDoc(userDocRef, finalUser, { merge: true });
+    } catch (e) {
+      console.error("Error writing user to firestore:", e);
+      handleFirestoreError(e, OperationType.WRITE, "users/" + userId);
+    }
+
     this.notify();
-    return newUser;
+    return finalUser;
   },
 
   signOut() {
@@ -66,21 +100,41 @@ export const authStore = {
     this.notify();
   },
 
-  addKarma(points: number) {
+  async addKarma(points: number) {
     if (this.user) {
       this.user.karmaPoints += points;
       localStorage.setItem("civic_user", JSON.stringify(this.user));
       this.notify();
+
+      try {
+        const userDocRef = doc(db, "users", this.user.uid);
+        await updateDoc(userDocRef, { karmaPoints: this.user.karmaPoints });
+      } catch (e) {
+        console.error("Error updating karma in Firestore:", e);
+        handleFirestoreError(e, OperationType.WRITE, "users/" + this.user.uid);
+      }
     }
   },
 
-  incrementReports() {
+  async incrementReports() {
     if (this.user) {
       this.user.reportedCount += 1;
       this.user.karmaPoints += 50; // reward for reporting
       this.user.streak += 1; // boost streak
       localStorage.setItem("civic_user", JSON.stringify(this.user));
       this.notify();
+
+      try {
+        const userDocRef = doc(db, "users", this.user.uid);
+        await setDoc(userDocRef, {
+          reportedCount: this.user.reportedCount,
+          karmaPoints: this.user.karmaPoints,
+          streak: this.user.streak
+        }, { merge: true });
+      } catch (e) {
+        console.error("Error updating reports in Firestore:", e);
+        handleFirestoreError(e, OperationType.WRITE, "users/" + this.user.uid);
+      }
     }
   }
 };
@@ -101,7 +155,7 @@ export function useAuthStore() {
   return {
     user,
     userData: user,
-    signInUser: (name: string, email: string, city: string, ward: string) => authStore.signIn(name, email, city, ward),
+    signInUser: (name: string, email: string, city: string, ward: string, uid?: string, photoURL?: string) => authStore.signIn(name, email, city, ward, uid, photoURL),
     signOutUser: () => authStore.signOut(),
     addKarma: (points: number) => authStore.addKarma(points),
     incrementReports: () => authStore.incrementReports()

@@ -35,29 +35,35 @@ export default function Report() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [recognition, setRecognition] = useState<any>(null);
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const baseDescRef = useRef('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
+  const [isPolishing, setIsPolishing] = useState(false);
+
   // Initialize Speech Recognition
   useEffect(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    let rec: any = null;
     if (SpeechRecognition) {
-      const rec = new SpeechRecognition();
+      rec = new SpeechRecognition();
       rec.continuous = true;
       rec.interimResults = true;
       rec.lang = speechLang;
 
       rec.onresult = (event: any) => {
-        let finalTranscript = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            finalTranscript += event.results[i][0].transcript;
+        let fullTranscript = '';
+        for (let i = 0; i < event.results.length; ++i) {
+          const chunk = event.results[i][0].transcript || '';
+          if (fullTranscript && !fullTranscript.endsWith(' ') && !chunk.startsWith(' ')) {
+            fullTranscript += ' ';
           }
+          fullTranscript += chunk;
         }
-        if (finalTranscript) {
-          setDescription(prev => (prev ? prev + " " + finalTranscript : finalTranscript));
-        }
+        setLiveTranscript(fullTranscript);
+        setDescription(baseDescRef.current ? baseDescRef.current + " " + fullTranscript : fullTranscript);
       };
 
       rec.onerror = (event: any) => {
@@ -71,6 +77,16 @@ export default function Report() {
 
       setRecognition(rec);
     }
+
+    return () => {
+      if (rec) {
+        try {
+          rec.stop();
+        } catch (e) {
+          // Ignore stop errors if already stopped
+        }
+      }
+    };
   }, [speechLang]);
 
   // Handle Speech Toggle
@@ -83,9 +99,37 @@ export default function Report() {
         alert("Speech Recognition is not supported by your browser. Try Google Chrome or Safari!");
         return;
       }
+      baseDescRef.current = description;
+      setLiveTranscript('');
       setIsRecording(true);
       recognition.lang = speechLang;
       recognition.start();
+    }
+  };
+
+  // AI Polish Description
+  const handlePolishDescription = async () => {
+    if (!description || description.trim() === "") return;
+    setIsPolishing(true);
+    try {
+      const response = await fetch("/api/gemini/polish", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          text: description,
+          language: speechLang
+        })
+      });
+      const data = await response.json();
+      if (data.success && data.polishedText) {
+        setDescription(data.polishedText);
+      }
+    } catch (error) {
+      console.error("Error polishing description:", error);
+    } finally {
+      setIsPolishing(false);
     }
   };
 
@@ -419,6 +463,12 @@ export default function Report() {
                 </select>
               </div>
 
+              {!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition) && (
+                <div className="p-3 bg-[#BA7517]/10 border border-[#BA7517]/30 rounded-2xl text-[10px] text-[#BA7517] leading-relaxed">
+                  ⚠️ <b>Microphone Speech API Limited in this browser / device view</b>. Type manually or click the "Demo voice input" button below to see how our Gemini backend translates local scripts (like Hindi, Kannada, Tamil) into formal English complaints instantly!
+                </div>
+              )}
+
               {isRecording && (
                 <div className="flex items-center justify-center gap-1.5 py-2">
                   <span className="text-[10px] font-mono text-[#FF2D55] font-extrabold tracking-widest animate-pulse">LISTENING LIVE... SPEAK CLEARLY</span>
@@ -432,6 +482,13 @@ export default function Report() {
                       />
                     ))}
                   </div>
+                </div>
+              )}
+
+              {liveTranscript && (
+                <div className="p-3 bg-[#050d0a]/80 border border-[#00FF88]/20 rounded-xl font-mono text-[11px] text-[#00FF88] leading-relaxed max-h-24 overflow-y-auto">
+                  <span className="text-[9px] text-text-tertiary block mb-1 uppercase font-bold">Live Transcription Preview:</span>
+                  "{liveTranscript}"
                 </div>
               )}
 
@@ -459,6 +516,29 @@ export default function Report() {
                   Demo voice input
                 </button>
               </div>
+
+              {description && description.trim().length > 0 && (
+                <motion.button
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  type="button"
+                  onClick={handlePolishDescription}
+                  disabled={isPolishing || isRecording}
+                  className="w-full mt-1.5 py-2.5 bg-[#00FF88]/10 hover:bg-[#00FF88]/20 border border-[#00FF88]/30 hover:border-[#00FF88] text-[10px] font-mono font-bold text-[#00FF88] rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50"
+                >
+                  {isPolishing ? (
+                    <>
+                      <div className="w-3 h-3 border-2 border-[#00FF88] border-t-transparent rounded-full animate-spin" />
+                      Gemini Polishing Speech & Translating...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={11} className="animate-pulse" />
+                      AI Clean-up & Translate Voice Report (En)
+                    </>
+                  )}
+                </motion.button>
+              )}
             </div>
 
             {/* Address Location Coordinates fields with Geolocation */}

@@ -1,20 +1,68 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+CivicPulse 🚀
 
-# Run and deploy your AI Studio app
+AI-Powered Citizen Engagement & Civic Issue Reporting Platform
 
-This contains everything you need to run your app locally.
+About
 
-View your app in AI Studio: https://ai.studio/apps/955a37ad-8d25-4ab3-acb4-4b2dfef88cc6
+CivicPulse is an intelligent civic engagement platform that empowers citizens to report local issues, track complaint status, and gain community insights through AI-powered automation and analytics.
 
-## Run Locally
+Google Technologies Used
 
-**Prerequisites:**  Node.js
+- Google AI Studio
+- Gemini AI
+- Google Cloud Run
+- Firebase Authentication
+- Firestore Database
+- Google Maps Platform
+
+Features
+
+- 🤖 AI-powered issue classification
+- 🔐 Secure user authentication
+- 📍 Location-based complaint reporting
+- 🗺 Google Maps integration
+- 📊 Real-time analytics dashboard
+- 🎤 Voice-enabled complaint submission
+- ☁ Cloud deployment
+
+Tech Stack
+
+- React
+- TypeScript
+- Firebase
+- Firestore
+- Gemini AI
+- Google Maps API
+- Google Cloud Run
+- Vite
+
+Live Demo
+
+https://civicpulse-991031736120.asia-east1.run.app
+
+Documentation
+
+https://1drv.ms/w/c/3ef33c6f0854d3db/IQBeLiVqStz3SrwNseCJU8_IAU3AQk-MVQNg7o7zAegyKo0?e=FN5fXf
+
+Architecture
+
+Citizen
+↓
+CivicPulse Frontend
+↓
+Firebase Authentication
+↓
+Firestore Database
+↓
+Gemini AI
+↓
+Google Maps API
+↓
+Analytics Dashboard
 
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Team
+
+Sania Shaikh
+
+Built for Hackathon 2026.
